@@ -36,6 +36,7 @@
 #define TMP117_ADDR 0x48
 #define TMP117_REG_DEVICE_ID 0x0F // register address
 #define TMP117_DEVICE_ID 0x0117 // contents we expect from register
+#define TMP117_REG_TEMP_RESULT 0x00
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -101,7 +102,7 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  uint32_t counter = 0;
+  const char *sign = "";
   char buf[64];
 
   uart_puts("boot\r\n");
@@ -149,9 +150,25 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-	  snprintf(buf, sizeof(buf), "tick %lu\r\n", (unsigned long)counter);
-	  uart_puts(buf);
-	  counter++;
+	  HAL_Delay(1000);
+	  HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR <<1, TMP117_REG_TEMP_RESULT, I2C_MEMADD_SIZE_8BIT, data, 2, 100 );
+
+	  if (status != HAL_OK){
+		  snprintf(buf, sizeof(buf), "TMP117 read fail, status=%d, err=0x%1X\r\n", (int)status, (unsigned long)HAL_I2C_GetError(&hi2c1) );
+		  uart_puts(buf);
+	  }else {
+		  int16_t raw = (data[0] << 8) | data[1];
+		  int32_t mdeg = (int32_t)raw * 125 / 16;
+
+		  if (mdeg < 0){
+			  sign = "-";
+			  mdeg = -mdeg; //makes mdeg positive
+		  }
+		  snprintf(buf, sizeof(buf), "T = %s%ld.%03ld C\r\n", sign, (long)(mdeg/1000), (long)(mdeg % 1000));
+		  uart_puts(buf);
+	  }
+
+
 
 	  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
 	  HAL_Delay(2000);
