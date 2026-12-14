@@ -37,6 +37,7 @@
 #define TMP117_REG_DEVICE_ID 0x0F // register address
 #define TMP117_DEVICE_ID 0x0117 // contents we expect from register
 #define TMP117_REG_TEMP_RESULT 0x00
+#define TMP117_PROBE_ADDR   0x49
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -61,6 +62,7 @@ static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 static void uart_puts(const char *s);
+static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 
 /* USER CODE END PFP */
 
@@ -102,7 +104,7 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  const char *sign = "";
+
   char buf[64];
 
   uart_puts("boot\r\n");
@@ -150,28 +152,40 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-	  HAL_Delay(1000);
-	  HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR <<1, TMP117_REG_TEMP_RESULT, I2C_MEMADD_SIZE_8BIT, data, 2, 100 );
 
-	  if (status != HAL_OK){
-		  snprintf(buf, sizeof(buf), "TMP117 read fail, status=%d, err=0x%1X\r\n", (int)status, (unsigned long)HAL_I2C_GetError(&hi2c1) );
-		  uart_puts(buf);
-	  }else {
-		  int16_t raw = (data[0] << 8) | data[1];
-		  int32_t mdeg = (int32_t)raw * 125 / 16;
+	  int32_t temp_main;
+	  HAL_StatusTypeDef st = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
 
-		  if (mdeg < 0){
+	  if (st == HAL_OK){
+		  const char *sign = "";
+		  if (temp_main < 0){
 			  sign = "-";
-			  mdeg = -mdeg; //makes mdeg positive
+			  temp_main = -temp_main;
 		  }
-		  snprintf(buf, sizeof(buf), "T = %s%ld.%03ld C\r\n", sign, (long)(mdeg/1000), (long)(mdeg % 1000));
-		  uart_puts(buf);
+		  snprintf(buf, sizeof(buf), "main  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
+	  } else {
+		  snprintf(buf, sizeof(buf), "main  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
 	  }
+	  uart_puts(buf);
+
+	  st = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_main);
+
+	  	  if (st == HAL_OK){
+	  		  const char *sign = "";
+	  		  if (temp_main < 0){
+	  			  sign = "-";
+	  			  temp_main = -temp_main;
+	  		  }
+	  		  snprintf(buf, sizeof(buf), "main  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
+	  	  } else {
+	  		  snprintf(buf, sizeof(buf), "main  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+	  	  }
+	  	  uart_puts(buf);
 
 
 
 	  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-	  HAL_Delay(2000);
+	  HAL_Delay(1000);
   }
   /* USER CODE END 3 */
 }
@@ -359,6 +373,20 @@ static void uart_puts(const char *s){
 	int n = strlen(s);
 	HAL_StatusTypeDef st = HAL_UART_Transmit(&huart2, (uint8_t *)s, n, 100);
 	if (st != HAL_OK) { Error_Handler(); }
+
+}
+
+static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg){
+
+	uint8_t data[2];
+
+	HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, addr <<1, TMP117_REG_TEMP_RESULT, I2C_MEMADD_SIZE_8BIT, data, 2, 100 );
+
+	if (status == HAL_OK){
+		int16_t raw = (data[0] << 8) | data[1];
+		*mdeg = (int32_t)raw * 125 / 16;
+	}
+	return status;
 
 }
 
