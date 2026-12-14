@@ -33,7 +33,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define TMP117_ADDR 0x48
+#define TMP117_REG_DEVICE_ID 0x0F // register address
+#define TMP117_DEVICE_ID 0x0117 // contents we expect from register
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -106,16 +108,36 @@ int main(void)
 
   uart_puts("I2C scan\r\n");
 
+  // I2C scan, loop through all the addresses
   for (uint8_t addr = 1; addr < 127; addr++){
 
+	  // check if device is ready (has the current address), shift the address byte left by 1, store the status.
 	  HAL_StatusTypeDef I2C_status = HAL_I2C_IsDeviceReady(&hi2c1, addr<<1, 1, 10);
 	  if (I2C_status == HAL_OK){
-		  snprintf(buf, sizeof(buf), "found 0x%02X\r\n", (unsigned int)addr);
-		  uart_puts(buf);
+		  snprintf(buf, sizeof(buf), "found 0x%02X\r\n", (unsigned int)addr); // format string
+		  uart_puts(buf); //send the contents of buf
 	  }
   }
 
   uart_puts("scan done\r\n");
+
+  uint8_t data[2];
+
+  HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR <<1, TMP117_REG_DEVICE_ID, I2C_MEMADD_SIZE_8BIT, data, 2, 100); //this I2C bus, this chip (shifted), this register, the register address is one byte long, put the result in data, read 2 bytes, wait at most 100 ms.
+  if (status != HAL_OK){
+	  snprintf(buf, sizeof(buf), "TMP117 read fail, status=%d, err=0x%1X\r\n", (int)status, (unsigned long)HAL_I2C_GetError(&hi2c1) );
+	  uart_puts(buf);
+  } else {
+	  uint16_t fullData = (data[0] << 8) | data[1];
+	  snprintf(buf, sizeof(buf), "ID = 0x%04X\r\n", (unsigned int)fullData);
+	  uart_puts(buf);
+
+	  if (fullData == TMP117_DEVICE_ID){
+		  uart_puts("TMP117 OK\r\n");
+	  } else{
+		  uart_puts("Wrong device\r\n");
+	  }
+  }
 
   /* USER CODE END 2 */
 
