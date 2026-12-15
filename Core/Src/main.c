@@ -38,6 +38,9 @@
 #define TMP117_DEVICE_ID 0x0117 // contents we expect from register
 #define TMP117_REG_TEMP_RESULT 0x00
 #define TMP117_PROBE_ADDR   0x49
+
+#define SHT45_ADDR 0x00
+#define SHT45_CMD_READ_SERIAL 0x89
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -108,7 +111,6 @@ int main(void)
   char buf[64];
 
   uart_puts("boot\r\n");
-
   uart_puts("I2C scan\r\n");
 
   // I2C scan, loop through all the addresses
@@ -121,7 +123,6 @@ int main(void)
 		  uart_puts(buf); //send the contents of buf
 	  }
   }
-
   uart_puts("scan done\r\n");
 
   uint8_t data[2];
@@ -142,6 +143,32 @@ int main(void)
 	  }
   }
 
+
+  uint8_t cmd = SHT45_CMD_READ_SERIAL;
+  uint8_t rx[6];
+
+  HAL_StatusTypeDef probe_st = HAL_I2C_IsDeviceReady(&hi2c1, SHT45_ADDR << 1, 3, 10);
+  snprintf(buf, sizeof(buf), "SHT45 ready check: %d\r\n", (int)probe_st);
+  uart_puts(buf);
+
+  HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(&hi2c1, SHT45_ADDR << 1, &cmd, 1, 100);
+  if (st != HAL_OK){
+	  snprintf(buf, sizeof(buf), "SHT45 cmd fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+  } else {
+	HAL_Delay(10);
+
+	st = HAL_I2C_Master_Receive(&hi2c1, SHT45_ADDR << 1, rx, 6, 100);
+	if (st == HAL_OK){
+		  snprintf(buf, sizeof(buf), "SHT45 raw: %02X %02X %02X %02X %02X %02X\r\n",
+				 (unsigned int)rx[0], (unsigned int)rx[1], (unsigned int)rx[2],
+				 (unsigned int)rx[3], (unsigned int)rx[4], (unsigned int)rx[5]);
+	  } else {
+		  snprintf(buf, sizeof(buf), "SHT45 read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+	  }
+  }
+  uart_puts(buf);
+
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -152,7 +179,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-
+	  //-------------- main tmp117 read -------------------------------
 	  int32_t temp_main;
 	  HAL_StatusTypeDef st = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
 
@@ -168,6 +195,7 @@ int main(void)
 	  }
 	  uart_puts(buf);
 
+	  //-------------- tmp117 probe read -----------------------------------
 	  st = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_main);
 
 	  	  if (st == HAL_OK){
@@ -176,9 +204,9 @@ int main(void)
 	  			  sign = "-";
 	  			  temp_main = -temp_main;
 	  		  }
-	  		  snprintf(buf, sizeof(buf), "main  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
+	  		  snprintf(buf, sizeof(buf), "probe  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
 	  	  } else {
-	  		  snprintf(buf, sizeof(buf), "main  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+	  		  snprintf(buf, sizeof(buf), "probe  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
 	  	  }
 	  	  uart_puts(buf);
 
