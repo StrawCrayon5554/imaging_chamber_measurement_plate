@@ -43,6 +43,8 @@
 #define SHT45_CMD_READ_SERIAL 0x89
 #define SHT_CRC_POLY    0x31
 #define SHT_CRC_INIT    0xFF
+
+#define SELFTEST    1       /* set to 0 for the board firmware */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -69,6 +71,12 @@ static void MX_USART2_UART_Init(void);
 static void uart_puts(const char *s);
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
+
+#if SELFTEST
+static void crc_selftest(void);
+#endif
+
+
 
 /* USER CODE END PFP */
 
@@ -171,12 +179,9 @@ int main(void)
   }
   uart_puts(buf);
 
-
-  uint8_t v2[2] = {0xBE, 0xEE};
-  uint8_t r = sht_crc8(v2, 2);
-  snprintf(buf, sizeof(buf), "CRC(BEEE) = 0x%02X, expect 0xA3: %s\r\n",
-           (unsigned int)r, (r == 0xA3) ? "PASS" : "FAIL");
-  uart_puts(buf);
+#if SELFTEST
+  crc_selftest();
+#endif
 
 
   /* USER CODE END 2 */
@@ -444,8 +449,35 @@ static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
 	        }
 	    }
 	    return crc;
-
 }
+
+#if SELFTEST
+static void crc_selftest(void)
+{
+    char line[64];
+    uint8_t r;
+
+    /* 1. datasheet test vector */
+    const uint8_t good[2] = {0xBE, 0xEF};
+    r = sht_crc8(good, 2);
+    snprintf(line, sizeof(line), "CRC(BEEF) = 0x%02X, expect 0x92: %s\r\n",
+             (unsigned int)r, (r == 0x92) ? "PASS" : "FAIL");
+    uart_puts(line);
+
+    /* 2. one bit flipped, must NOT match the good CRC */
+    const uint8_t bad[2] = {0xBE, 0xEE};
+    r = sht_crc8(bad, 2);
+    snprintf(line, sizeof(line), "CRC(BEEE) = 0x%02X, expect 0xA3: %s\r\n",
+             (unsigned int)r, (r == 0xA3) ? "PASS" : "FAIL");
+    uart_puts(line);
+
+    /* 3. no bytes: result is just the initial value */
+    r = sht_crc8(good, 0);
+    snprintf(line, sizeof(line), "CRC(empty) = 0x%02X, expect 0xFF: %s\r\n",
+             (unsigned int)r, (r == 0xFF) ? "PASS" : "FAIL");
+    uart_puts(line);
+}
+#endif
 
 /* USER CODE END 4 */
 
