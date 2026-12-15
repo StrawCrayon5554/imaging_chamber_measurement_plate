@@ -41,6 +41,8 @@
 
 #define SHT45_ADDR 0x00
 #define SHT45_CMD_READ_SERIAL 0x89
+#define SHT_CRC_POLY    0x31
+#define SHT_CRC_INIT    0xFF
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -66,6 +68,7 @@ static void MX_USART2_UART_Init(void);
 
 static void uart_puts(const char *s);
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
+static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
 
 /* USER CODE END PFP */
 
@@ -166,6 +169,13 @@ int main(void)
 		  snprintf(buf, sizeof(buf), "SHT45 read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
 	  }
   }
+  uart_puts(buf);
+
+
+  uint8_t v2[2] = {0xBE, 0xEE};
+  uint8_t r = sht_crc8(v2, 2);
+  snprintf(buf, sizeof(buf), "CRC(BEEE) = 0x%02X, expect 0xA3: %s\r\n",
+           (unsigned int)r, (r == 0xA3) ? "PASS" : "FAIL");
   uart_puts(buf);
 
 
@@ -415,6 +425,25 @@ static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr,
 		*mdeg = (int32_t)raw * 125 / 16;
 	}
 	return status;
+
+}
+
+static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
+
+	uint8_t crc = SHT_CRC_INIT;
+	for (uint8_t i = 0; i < len; i++) {
+	        crc ^= data[i];                      /* mix the next byte into the CRC */
+
+	        for (uint8_t bit = 0; bit < 8; bit++) {
+	            if (crc & 0x80) {
+	                crc = (crc << 1);
+	                crc ^= SHT_CRC_POLY;
+	            } else {
+	                crc = crc << 1;
+	            }
+	        }
+	    }
+	    return crc;
 
 }
 
