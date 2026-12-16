@@ -75,6 +75,7 @@ static void MX_RTC_Init(void);
 static void uart_puts(const char *s);
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
+static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
 
 #if SELFTEST
 static void crc_selftest(void);
@@ -202,9 +203,19 @@ int main(void)
 	  // checks if the interrupt has been fired and the wake_flag is set to 1
 	  if (wake_flag){
 		  wake_flag = 0;
+		  uart_puts("wake\r\n");
+
+		  // read and print the temperature from main TMP117 sensor and probe
+		  int32_t temp_main = 0;
+		  HAL_StatusTypeDef st_main = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
+		  print_temp("main ", st_main, temp_main);
+
+		  int32_t temp_probe = 0;
+		  HAL_StatusTypeDef st_probe = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_probe);
+		  print_temp("probe ", st_probe, temp_probe);
+
 		  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-		  snprintf(buf, sizeof(buf), "woke tick =%lu\r\n", (unsigned long)HAL_GetTick());
-		  uart_puts(buf);
+
 	  }
 
 	  uart_puts("sleep\r\n");
@@ -220,38 +231,6 @@ int main(void)
 
 
 
-# if 0
-	  //-------------- main tmp117 read -------------------------------
-	  int32_t temp_main;
-	  HAL_StatusTypeDef st = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
-
-	  if (st == HAL_OK){
-		  const char *sign = "";
-		  if (temp_main < 0){
-			  sign = "-";
-			  temp_main = -temp_main;
-		  }
-		  snprintf(buf, sizeof(buf), "main  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
-	  } else {
-		  snprintf(buf, sizeof(buf), "main  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
-	  }
-	  uart_puts(buf);
-
-	  //-------------- tmp117 probe read -----------------------------------
-	  st = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_main);
-
-	  	  if (st == HAL_OK){
-	  		  const char *sign = "";
-	  		  if (temp_main < 0){
-	  			  sign = "-";
-	  			  temp_main = -temp_main;
-	  		  }
-	  		  snprintf(buf, sizeof(buf), "probe  T = %s%ld.%03ld C\r\n", sign, (long)(temp_main / 1000), (long)(temp_main % 1000));
-	  	  } else {
-	  		  snprintf(buf, sizeof(buf), "probe  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
-	  	  }
-	  	  uart_puts(buf);
-#endif
 
   }
   /* USER CODE END 3 */
@@ -498,6 +477,24 @@ static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr,
 
 }
 
+static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg){
+
+	char line[64];
+
+	if (st == HAL_OK){
+	  const char *sign = "";
+	  if (mdeg < 0){
+		  sign = "-";
+		  mdeg = -mdeg;
+	  }
+	  snprintf(line, sizeof(line), "%s  T = %s%ld.%03ld C\r\n", label, sign, (long)(mdeg / 1000), (long)(mdeg % 1000));
+	} else {
+	  snprintf(line, sizeof(line), "%s  read fail, status=%d, err=0x%lX\r\n", label, (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+	}
+	uart_puts(line);
+
+}
+
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
 
 	uint8_t crc = SHT_CRC_INIT;
@@ -543,6 +540,7 @@ static void crc_selftest(void)
     uart_puts(line);
 }
 #endif
+
 
 void HAL_RTCEx_WakeUpTimerEventCallback(RTC_HandleTypeDef *hrtc)
 {
