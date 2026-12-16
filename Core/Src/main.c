@@ -18,12 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include <stdio.h>
-#include <string.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -55,9 +54,13 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
+RTC_HandleTypeDef hrtc;
+
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+
+volatile uint8_t wake_flag = 0;
 
 /* USER CODE END PV */
 
@@ -66,6 +69,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_RTC_Init(void);
 /* USER CODE BEGIN PFP */
 
 static void uart_puts(const char *s);
@@ -116,6 +120,7 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
+  MX_RTC_Init();
   /* USER CODE BEGIN 2 */
 
 
@@ -194,6 +199,28 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
+	  // checks if the interrupt has been fired and the wake_flag is set to 1
+	  if (wake_flag){
+		  wake_flag = 0;
+		  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+		  snprintf(buf, sizeof(buf), "woke tick =%lu\r\n", (unsigned long)HAL_GetTick());
+		  uart_puts(buf);
+	  }
+
+	  uart_puts("sleep\r\n");
+
+	  __disable_irq();
+	  if (!wake_flag) {
+		  // Make sure mcu goes into Stop 2 mode which stops all clocks other than RTC
+		  HAL_SuspendTick(); // stops SysTick from firing every ms to drive HAL_Delay
+		  HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
+		  HAL_ResumeTick();
+	  }
+	  __enable_irq();
+
+
+
+# if 0
 	  //-------------- main tmp117 read -------------------------------
 	  int32_t temp_main;
 	  HAL_StatusTypeDef st = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
@@ -224,11 +251,8 @@ int main(void)
 	  		  snprintf(buf, sizeof(buf), "probe  read fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
 	  	  }
 	  	  uart_puts(buf);
+#endif
 
-
-
-	  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-	  HAL_Delay(1000);
   }
   /* USER CODE END 3 */
 }
@@ -332,6 +356,47 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief RTC Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_RTC_Init(void)
+{
+
+  /* USER CODE BEGIN RTC_Init 0 */
+
+  /* USER CODE END RTC_Init 0 */
+
+  /* USER CODE BEGIN RTC_Init 1 */
+
+  /* USER CODE END RTC_Init 1 */
+
+  /** Initialize RTC Only
+  */
+  hrtc.Instance = RTC;
+  hrtc.Init.HourFormat = RTC_HOURFORMAT_24;
+  hrtc.Init.AsynchPrediv = 127;
+  hrtc.Init.SynchPrediv = 255;
+  hrtc.Init.OutPut = RTC_OUTPUT_DISABLE;
+  hrtc.Init.OutPutRemap = RTC_OUTPUT_REMAP_NONE;
+  hrtc.Init.OutPutPolarity = RTC_OUTPUT_POLARITY_HIGH;
+  hrtc.Init.OutPutType = RTC_OUTPUT_TYPE_OPENDRAIN;
+  if (HAL_RTC_Init(&hrtc) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN RTC_Init 2 */
+
+  if (HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, 4, RTC_WAKEUPCLOCK_CK_SPRE_16BITS) != HAL_OK)
+  {
+      Error_Handler();
+  }
+
+  /* USER CODE END RTC_Init 2 */
 
 }
 
@@ -478,6 +543,13 @@ static void crc_selftest(void)
     uart_puts(line);
 }
 #endif
+
+void HAL_RTCEx_WakeUpTimerEventCallback(RTC_HandleTypeDef *hrtc)
+{
+
+	wake_flag = 1;
+
+}
 
 /* USER CODE END 4 */
 
