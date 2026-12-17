@@ -38,8 +38,9 @@
 #define TMP117_REG_TEMP_RESULT 0x00
 #define TMP117_PROBE_ADDR   0x49
 
-#define SHT45_ADDR 0x00
+#define SHT45_ADDR 0x44
 #define SHT45_CMD_READ_SERIAL 0x89
+#define SHT45_CMD_MEASURE_HIGH 0xFD
 #define SHT_CRC_POLY    0x31
 #define SHT_CRC_INIT    0xFF
 
@@ -78,14 +79,21 @@ static void MX_RTC_Init(void);
 /* USER CODE BEGIN PFP */
 
 static void uart_puts(const char *s);
+
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
+
 static int32_t stc31_raw_to_ppm(uint16_t raw);
 static uint16_t stc31_rh_to_input(int32_t rh_milli_pct);
 static int16_t stc31_temp_to_input(int32_t t_milli_c);
 static void check_i32(const char *label, int32_t got, int32_t expect);
 static void stc31_selftest(void);
+
+static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *rh_milli);
+static int32_t sht45_raw_to_mrh(uint16_t raw);
+static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli);
+static void sht45_selftest(void);
 
 
 #if SELFTEST
@@ -175,10 +183,6 @@ int main(void)
   uint8_t cmd = SHT45_CMD_READ_SERIAL;
   uint8_t rx[6];
 
-  HAL_StatusTypeDef probe_st = HAL_I2C_IsDeviceReady(&hi2c1, SHT45_ADDR << 1, 3, 10);
-  snprintf(buf, sizeof(buf), "SHT45 ready check: %d\r\n", (int)probe_st);
-  uart_puts(buf);
-
   HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(&hi2c1, SHT45_ADDR << 1, &cmd, 1, 100);
   if (st != HAL_OK){
 	  snprintf(buf, sizeof(buf), "SHT45 cmd fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
@@ -198,6 +202,7 @@ int main(void)
 
 #if SELFTEST
   crc_selftest();
+  sht45_selftest();
   stc31_selftest();
 #endif
 
@@ -225,6 +230,11 @@ int main(void)
 		  int32_t temp_probe = 0;
 		  HAL_StatusTypeDef st_probe = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_probe);
 		  print_temp("probe ", st_probe, temp_probe);
+
+		  // read and print the relative humidity from the SHT45
+		  int32_t rh = 0;
+		  HAL_StatusTypeDef st_rh = sht45_read_rh(&hi2c1, SHT45_ADDR, &rh);
+		  print_rh("sht45", st_rh, rh);
 
 		  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
 
@@ -505,6 +515,55 @@ static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg){
 
 }
 
+static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *rh_milli){
+
+	uint8_t cmd = SHT45_CMD_MEASURE_HIGH;
+	uint8_t rx[6];
+
+	HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(hi2c, addr << 1, &cmd, 1, 100);
+	if (st != HAL_OK) return st;
+
+	HAL_Delay(10);
+
+	st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
+	if (st != HAL_OK) return st;
+
+	if (sht_crc8(&rx[3], 2) != rx[5]) return HAL_ERROR;   /* humidity word */
+
+	uint16_t rh_raw = ((uint16_t)rx[3] << 8) | rx[4];
+
+	*rh_milli = sht45_raw_to_mrh(rh_raw);
+
+	return HAL_OK;
+
+}
+
+static int32_t sht45_raw_to_mrh(uint16_t raw){
+
+	int32_t mrh = (int32_t)raw * 25000 / 13107 - 6000;
+
+	if (mrh < 0) mrh = 0;
+	if (mrh > 100000) mrh = 100000;
+
+	return mrh;
+
+}
+
+static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli){
+
+	char buf[64];
+
+	if(st == HAL_OK){
+		snprintf(buf, sizeof(buf), "%s  RH = %ld.%03ld %%\r\n", label, (long)(rh_milli / 1000), (long)(rh_milli % 1000));
+	} else {
+		snprintf(buf, sizeof(buf), "%s  read fail, status=%d, err=0x%lX\r\n", label, (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
+	}
+
+	uart_puts(buf);
+
+}
+
+
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
 
 	uint8_t crc = SHT_CRC_INIT;
@@ -586,6 +645,14 @@ static void stc31_selftest(void)
     check_i32("rh(50%)",     stc31_rh_to_input(50000), 32767);
     check_i32("temp(25C)",   stc31_temp_to_input(25000), 5000);
     check_i32("temp(-10C)",  stc31_temp_to_input(-10000), -2000);
+}
+
+static void sht45_selftest(void){
+	check_i32("rh_raw(0)",     sht45_raw_to_mrh(0),      0);
+	check_i32("rh_raw(3145)",  sht45_raw_to_mrh(3145),   0);       /* just below 0 %: clamp */
+	check_i32("rh_raw(20000)", sht45_raw_to_mrh(20000),  32147);
+	check_i32("rh_raw(32768)", sht45_raw_to_mrh(32768),  56500);
+	check_i32("rh_raw(65535)", sht45_raw_to_mrh(65535),  100000);  /* clamp from 119000 */
 }
 
 #endif
