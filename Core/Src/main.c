@@ -43,6 +43,11 @@
 #define SHT_CRC_POLY    0x31
 #define SHT_CRC_INIT    0xFF
 
+#define STC31_ADDR 0x29
+#define STC31_GAS_SETTING 0x3615
+#define STC31_GAS_ARGUMENT 0x0013 // CO2 concentration between 0 .. 40 vol% in air
+#define STC31_MEASUREMENT 0x3639
+
 #define SELFTEST    1       /* set to 0 for the board firmware */
 /* USER CODE END PD */
 
@@ -76,6 +81,12 @@ static void uart_puts(const char *s);
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
+static int32_t stc31_raw_to_ppm(uint16_t raw);
+static uint16_t stc31_rh_to_input(int32_t rh_milli_pct);
+static int16_t stc31_temp_to_input(int32_t t_milli_c);
+static void check_i32(const char *label, int32_t got, int32_t expect);
+static void stc31_selftest(void);
+
 
 #if SELFTEST
 static void crc_selftest(void);
@@ -187,6 +198,7 @@ int main(void)
 
 #if SELFTEST
   crc_selftest();
+  stc31_selftest();
 #endif
 
 
@@ -228,8 +240,6 @@ int main(void)
 		  HAL_ResumeTick();
 	  }
 	  __enable_irq();
-
-
 
 
   }
@@ -513,6 +523,26 @@ static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
 	    return crc;
 }
 
+static int32_t stc31_raw_to_ppm(uint16_t raw){
+
+	return ((int32_t)raw - 16384) * 15625 / 512;
+
+}
+
+static uint16_t stc31_rh_to_input(int32_t rh_milli_pct){
+
+	if (rh_milli_pct < 0) rh_milli_pct = 0;
+	if (rh_milli_pct > 100000) rh_milli_pct = 100000;
+	return (uint16_t)(rh_milli_pct * 13107 / 20000);
+
+}
+
+static int16_t stc31_temp_to_input(int32_t t_milli_c){
+
+	return (int16_t)(t_milli_c / 5);
+
+}
+
 #if SELFTEST
 static void crc_selftest(void)
 {
@@ -539,7 +569,28 @@ static void crc_selftest(void)
              (unsigned int)r, (r == 0xFF) ? "PASS" : "FAIL");
     uart_puts(line);
 }
+
+static void check_i32(const char *label, int32_t got, int32_t expect){
+
+	char line[64];
+	snprintf(line, sizeof(line), "%s = %ld, expect %ld: %s\r\n", label, (long)got, (long)expect, (got == expect) ? "PASS" : "FAIL");
+	uart_puts(line);
+
+}
+
+static void stc31_selftest(void)
+{
+    check_i32("ppm(32768)",  stc31_raw_to_ppm(32768), 500000);
+    check_i32("ppm(16384)",  stc31_raw_to_ppm(16384), 0);
+    check_i32("ppm(17695)",  stc31_raw_to_ppm(17695), 40008);
+    check_i32("rh(50%)",     stc31_rh_to_input(50000), 32767);
+    check_i32("temp(25C)",   stc31_temp_to_input(25000), 5000);
+    check_i32("temp(-10C)",  stc31_temp_to_input(-10000), -2000);
+}
+
 #endif
+
+
 
 
 void HAL_RTCEx_WakeUpTimerEventCallback(RTC_HandleTypeDef *hrtc)
