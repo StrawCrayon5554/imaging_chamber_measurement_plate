@@ -84,6 +84,7 @@ static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr,
 static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
 
+static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]);
 static int32_t stc31_raw_to_ppm(uint16_t raw);
 static uint16_t stc31_rh_to_input(int32_t rh_milli_pct);
 static int16_t stc31_temp_to_input(int32_t t_milli_c);
@@ -161,6 +162,19 @@ int main(void)
   }
   uart_puts("scan done\r\n");
 
+  //read product id of stc31-c
+  uint32_t prod = 0;
+  uint8_t ser[8];
+  HAL_StatusTypeDef st_stc31 = stc31_read_product_id(&hi2c1, STC31_ADDR, &prod, ser);
+
+  if (st_stc31 == HAL_OK && (prod >> 8) == 0x080103) {
+      snprintf(buf, sizeof(buf), "STC31 ID PASS: %08lX (rev %02lX)\r\n", (unsigned long)prod, (unsigned long)(prod & 0xFF));
+  } else {
+      snprintf(buf, sizeof(buf), "STC31 ID FAIL: status=%d err=0x%lX prod=%08lX\r\n", (int)st_stc31, (unsigned long)HAL_I2C_GetError(&hi2c1), (unsigned long)prod);
+  }
+  uart_puts(buf);
+
+  // tmp117 check
   uint8_t data[2];
 
   HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR <<1, TMP117_REG_DEVICE_ID, I2C_MEMADD_SIZE_8BIT, data, 2, 100); //this I2C bus, this chip (shifted), this register, the register address is one byte long, put the result in data, read 2 bytes, wait at most 100 ms.
@@ -600,6 +614,40 @@ static int16_t stc31_temp_to_input(int32_t t_milli_c){
 
 	return (int16_t)(t_milli_c / 5);
 
+}
+
+static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]){
+
+	uint8_t cmd1[2] = {0x36, 0x7C};
+	uint8_t cmd2[2] = {0xE1, 0x02};
+	uint8_t rx[18];
+
+	HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd1, 2, 100);
+	if (st != HAL_OK) return st;
+	st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd2, 2, 100);
+	if (st != HAL_OK) return st;
+	st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 18, 100);
+	if (st != HAL_OK) return st;
+
+	// every word is data, data, CRC (checks all 6)
+	for (uint8_t i = 0; i < 18; i += 3) {
+		if (sht_crc8(&rx[i], 2) != rx[i + 2]) return HAL_ERROR;
+	}
+
+	//product number is words 1-2, skipping the CRC at rx[2]
+	*product = ((uint32_t)rx[0] << 24) | ((uint32_t)rx[1] << 16) | ((uint32_t)rx[3] << 8)  |  (uint32_t)rx[4];
+
+	//serial number: words 3-6, skipping the CRCs at rx[8], rx[11], rx[14], rx[17]
+	serial[0] = rx[6];
+	serial[1] = rx[7];
+	serial[2] = rx[9];
+	serial[3] = rx[10];
+	serial[4] = rx[12];
+	serial[5] = rx[13];
+	serial[6] = rx[15];
+	serial[7] = rx[16];
+
+	return HAL_OK;
 }
 
 #if SELFTEST
