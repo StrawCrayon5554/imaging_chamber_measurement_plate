@@ -1,0 +1,109 @@
+(footprint "BAT_Pads_1x02_Placeholder"
+	(version 20241229)
+	(generator "pcbnew")
+	(generator_version "9.0")
+	(layer "F.Cu")
+	(property "Reference" "REF**"
+		(at 0.5 -2 0)
+		(unlocked yes)
+		(layer "F.SilkS")
+		(hide yes)
+		(uuid "3c99fb43-f92d-4ee6-b84f-527d1c226c29")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.1)
+			)
+		)
+	)
+	(property "Value" "BAT_Pads_1x02_Placeholder"
+		(at 0 1 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(uuid "43623f09-6221-4fa7-b176-a78b66f95857")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "37fb8c00-c2ef-41b0-bc6b-bcbca8936dd4")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "0f94db44-4113-4bb7-ab4c-ef49c82c2a18")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(fp_text user "GND"
+		(at 7.45 -1.35 0)
+		(unlocked yes)
+		(layer "F.SilkS")
+		(uuid "8f84fe4a-ea64-43fa-a036-a5c6bfc5a3e0")
+		(effects
+			(font
+				(size 0.6 0.6)
+				(thickness 0.1)
+			)
+			(justify left bottom)
+		)
+	)
+	(fp_text user "VBAT"
+		(at -9.4 -1.25 0)
+		(unlocked yes)
+		(layer "F.SilkS")
+		(uuid "95929588-04a1-4e0a-b4a0-6ae6cee778f4")
+		(effects
+			(font
+				(size 0.6 0.6)
+				(thickness 0.1)
+			)
+			(justify left bottom)
+		)
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 2.5 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(uuid "399689e3-a14a-4b69-a1df-ba77af0e1d44")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" smd rect
+		(at -8.5 0)
+		(size 2 2)
+		(layers "F.Cu" "F.Mask")
+		(uuid "5aca97e7-ec33-4a5c-a833-2062dde2d73c")
+	)
+	(pad "2" smd rect
+		(at 8.5 0)
+		(size 2 2)
+		(layers "F.Cu" "F.Mask")
+		(uuid "c0e619fa-948e-4f9f-9a8b-3c1c1939c54b")
+	)
+	(embedded_fonts no)
+)
