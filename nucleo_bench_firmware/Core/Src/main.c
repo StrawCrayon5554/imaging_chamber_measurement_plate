@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include <string.h>
+#include "sensirion_crc.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -85,7 +86,6 @@ static void MX_RTC_Init(void);
 static void uart_puts(const char *s);
 
 static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
-static uint8_t sht_crc8(const uint8_t *data, uint8_t len);
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
 
 static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]);
@@ -568,7 +568,7 @@ static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, in
 	st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
 	if (st != HAL_OK) return st;
 
-	if (sht_crc8(&rx[3], 2) != rx[5]) return HAL_ERROR;   /* humidity word */
+	if (sensirion_crc8(&rx[3], 2) != rx[5]) return HAL_ERROR;   /* humidity word */
 
 	uint16_t rh_raw = ((uint16_t)rx[3] << 8) | rx[4];
 
@@ -601,25 +601,6 @@ static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli){
 
 	uart_puts(buf);
 
-}
-
-
-static uint8_t sht_crc8(const uint8_t *data, uint8_t len){
-
-	uint8_t crc = SHT_CRC_INIT;
-	for (uint8_t i = 0; i < len; i++) {
-	        crc ^= data[i];                      /* mix the next byte into the CRC */
-
-	        for (uint8_t bit = 0; bit < 8; bit++) {
-	            if (crc & 0x80) {
-	                crc = (crc << 1);
-	                crc ^= SHT_CRC_POLY;
-	            } else {
-	                crc = crc << 1;
-	            }
-	        }
-	    }
-	    return crc;
 }
 
 static int32_t stc31_raw_to_ppm(uint16_t raw){
@@ -657,7 +638,7 @@ static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t 
 
 	// every word is data, data, CRC (checks all 6)
 	for (uint8_t i = 0; i < 18; i += 3) {
-		if (sht_crc8(&rx[i], 2) != rx[i + 2]) return HAL_ERROR;
+		if (sensirion_crc8(&rx[i], 2) != rx[i + 2]) return HAL_ERROR;
 	}
 
 	//product number is words 1-2, skipping the CRC at rx[2]
@@ -683,7 +664,7 @@ static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, 
     tx[1] = (uint8_t)(cmd & 0xFF);
     tx[2] = (uint8_t)(arg >> 8);
     tx[3] = (uint8_t)(arg & 0xFF);
-    tx[4] = sht_crc8(&tx[2], 2);          /* CRC over the argument only */
+    tx[4] = sensirion_crc8(&tx[2], 2);          /* CRC over the argument only */
     return HAL_I2C_Master_Transmit(hi2c, addr << 1, tx, 5, 100);
 }
 
@@ -709,7 +690,7 @@ static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr
     st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
     if (st != HAL_OK) return st;
 
-    if (sht_crc8(&rx[0], 2) != rx[2]) return HAL_ERROR;   /* gas word only */
+    if (sensirion_crc8(&rx[0], 2) != rx[2]) return HAL_ERROR;   /* gas word only */
 
     uint16_t raw = ((uint16_t)rx[0] << 8) | rx[1];
     *ppm = stc31_raw_to_ppm(raw);
@@ -724,20 +705,20 @@ static void crc_selftest(void)
 
     /* 1. datasheet test vector */
     const uint8_t good[2] = {0xBE, 0xEF};
-    r = sht_crc8(good, 2);
+    r = sensirion_crc8(good, 2);
     snprintf(line, sizeof(line), "CRC(BEEF) = 0x%02X, expect 0x92: %s\r\n",
              (unsigned int)r, (r == 0x92) ? "PASS" : "FAIL");
     uart_puts(line);
 
     /* 2. one bit flipped, must NOT match the good CRC */
     const uint8_t bad[2] = {0xBE, 0xEE};
-    r = sht_crc8(bad, 2);
+    r = sensirion_crc8(bad, 2);
     snprintf(line, sizeof(line), "CRC(BEEE) = 0x%02X, expect 0xA3: %s\r\n",
              (unsigned int)r, (r == 0xA3) ? "PASS" : "FAIL");
     uart_puts(line);
 
     /* 3. no bytes: result is just the initial value */
-    r = sht_crc8(good, 0);
+    r = sensirion_crc8(good, 0);
     snprintf(line, sizeof(line), "CRC(empty) = 0x%02X, expect 0xFF: %s\r\n",
              (unsigned int)r, (r == 0xFF) ? "PASS" : "FAIL");
     uart_puts(line);
