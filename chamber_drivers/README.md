@@ -1,7 +1,7 @@
 # chamber_drivers
 
 Shared I2C sensor drivers for the imaging-chamber CO2 / temperature / humidity
-logger (ARU / ARC-MARiS vacation work, December 2026). Written for the STM32 HAL
+logger (ARU vacation work, December 2026). Written for the STM32 HAL
 on the L4 family (developed on a Nucleo-L476RG, target board is an STM32L412KBU6).
 
 | Driver | Chip | I2C address | Style |
@@ -115,8 +115,7 @@ recalibration (0x3661), self-test (0x365B), offset read and write (0x370A,
 of these was tested on hardware, so none is included. The datasheet notes are in
 the handover document.
 
-The gas-mode constants other than `STC31_MODE_CO2_IN_AIR_0_100` (0x0011) were
-transcribed from partly cut-off datasheet screenshots. Check them against the
+The gas-mode constants other than `STC31_MODE_CO2_IN_AIR_0_100` (0x0011). Check them against the
 datasheet table before use.
 
 ## Differences from the bench code
