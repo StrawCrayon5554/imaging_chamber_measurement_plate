@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "sensirion_crc.h"
+#include "tmp117.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -33,11 +34,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TMP117_ADDR 0x48
-#define TMP117_REG_DEVICE_ID 0x0F // register address
-#define TMP117_DEVICE_ID 0x0117 // contents we expect from register
-#define TMP117_REG_TEMP_RESULT 0x00
-#define TMP117_PROBE_ADDR   0x49
 
 #define SHT45_ADDR 0x44
 #define SHT45_CMD_READ_SERIAL 0x89
@@ -85,7 +81,6 @@ static void MX_RTC_Init(void);
 
 static void uart_puts(const char *s);
 
-static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg);
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
 
 static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]);
@@ -189,9 +184,9 @@ int main(void)
   // tmp117 check
   uint8_t data[2];
 
-  HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR <<1, TMP117_REG_DEVICE_ID, I2C_MEMADD_SIZE_8BIT, data, 2, 100); //this I2C bus, this chip (shifted), this register, the register address is one byte long, put the result in data, read 2 bytes, wait at most 100 ms.
+  HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, TMP117_ADDR_ADD0_GND <<1, TMP117_REG_DEVICE_ID, I2C_MEMADD_SIZE_8BIT, data, 2, 100); //this I2C bus, this chip (shifted), this register, the register address is one byte long, put the result in data, read 2 bytes, wait at most 100 ms.
   if (status != HAL_OK){
-	  snprintf(buf, sizeof(buf), "TMP117 read fail, status=%d, err=0x%1X\r\n", (int)status, (unsigned long)HAL_I2C_GetError(&hi2c1) );
+	  snprintf(buf, sizeof(buf), "TMP117 read fail, status=%d, err=0x%lX\r\n", (int)status, (unsigned long)HAL_I2C_GetError(&hi2c1) );
 	  uart_puts(buf);
   } else {
 	  uint16_t fullData = (data[0] << 8) | data[1];
@@ -250,11 +245,11 @@ int main(void)
 
 		  // read and print the temperature from main TMP117 sensor and probe
 		  int32_t temp_main = 0;
-		  HAL_StatusTypeDef st_main = tmp117_read_mdeg(&hi2c1, TMP117_ADDR, &temp_main);
+		  HAL_StatusTypeDef st_main = tmp117_read_mdeg(&hi2c1, TMP117_ADDR_ADD0_GND, &temp_main);
 		  print_temp("main ", st_main, temp_main);
 
 		  int32_t temp_probe = 0;
-		  HAL_StatusTypeDef st_probe = tmp117_read_mdeg(&hi2c1, TMP117_PROBE_ADDR, &temp_probe);
+		  HAL_StatusTypeDef st_probe = tmp117_read_mdeg(&hi2c1, TMP117_ADDR_ADD0_VCC, &temp_probe);
 		  print_temp("probe ", st_probe, temp_probe);
 
 		  // read and print the relative humidity from the SHT45
@@ -523,19 +518,6 @@ static void uart_puts(const char *s){
 
 }
 
-static HAL_StatusTypeDef tmp117_read_mdeg(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *mdeg){
-
-	uint8_t data[2];
-
-	HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, addr <<1, TMP117_REG_TEMP_RESULT, I2C_MEMADD_SIZE_8BIT, data, 2, 100 );
-
-	if (status == HAL_OK){
-		int16_t raw = (data[0] << 8) | data[1];
-		*mdeg = (int32_t)raw * 125 / 16;
-	}
-	return status;
-
-}
 
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg){
 
