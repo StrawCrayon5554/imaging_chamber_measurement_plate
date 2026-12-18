@@ -26,6 +26,7 @@
 #include "sensirion_crc.h"
 #include "tmp117.h"
 #include "sht4x.h"
+#include "stc31.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -38,15 +39,6 @@
 
 #define SHT_CRC_POLY    0x31
 #define SHT_CRC_INIT    0xFF
-
-#define STC31_ADDR 0x29
-#define STC31_CMD_SET_MODE 0x3615
-#define STC31_CMD_SET_RH 0x3624
-#define STC31_CMD_SET_TEMP 0x361E
-#define STC31_CMD_SET_PRESS 0x362F
-#define STC31_CMD_MEASURE 0x3639
-#define STC31_MODE 0x0011
-#define STC31_PRESSURE_MBAR 1013
 
 #define SELFTEST    1       /* set to 0 for the board firmware */
 /* USER CODE END PD */
@@ -81,14 +73,9 @@ static void uart_puts(const char *s);
 
 static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg);
 
-static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]);
-static int32_t stc31_raw_to_ppm(uint16_t raw);
-static uint16_t stc31_rh_to_input(int32_t rh_milli_pct);
-static int16_t stc31_temp_to_input(int32_t t_milli_c);
+
 static void check_i32(const char *label, int32_t got, int32_t expect);
 static void stc31_selftest(void);
-static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, uint16_t cmd, uint16_t arg);
-static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t rh_milli, int32_t temp_milli, int32_t *ppm);
 
 static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli);
 static void sht45_selftest(void);
@@ -162,7 +149,7 @@ int main(void)
   //read product id of stc31-c
   uint32_t prod = 0;
   uint8_t ser[8];
-  HAL_StatusTypeDef st_stc31 = stc31_read_product_id(&hi2c1, STC31_ADDR, &prod, ser);
+  HAL_StatusTypeDef st_stc31 = stc31_read_product_id(&hi2c1, STC31_ADDR_DEFAULT, &prod, ser);
 
   if (st_stc31 == HAL_OK && (prod >> 8) == 0x080103) {
       snprintf(buf, sizeof(buf), "STC31 ID PASS: %08lX (rev %02lX)\r\n", (unsigned long)prod, (unsigned long)(prod & 0xFF));
@@ -172,7 +159,7 @@ int main(void)
   uart_puts(buf);
 
   // set the gas mode of the stc31
-  st_stc31 = stc31_write_arg(&hi2c1, STC31_ADDR, STC31_CMD_SET_MODE, STC31_MODE);
+  st_stc31 = stc31_set_mode(&hi2c1, STC31_ADDR_DEFAULT, STC31_MODE_CO2_IN_AIR_0_100);
   snprintf(buf, sizeof(buf), (st_stc31 == HAL_OK) ? "STC31 mode set OK\r\n" : "STC31 mode set FAIL, err=0x%lX\r\n", (unsigned long)HAL_I2C_GetError(&hi2c1));
   uart_puts(buf);
 
@@ -255,7 +242,9 @@ int main(void)
 		  // read and print the CO2 measurement from STC31
 		  int32_t ppm = 0;
 		  if (st_main == HAL_OK && st_rh == HAL_OK) {
-		      HAL_StatusTypeDef st_co2 = stc31_measure_ppm(&hi2c1, STC31_ADDR, rh, temp_main, &ppm);
+			  HAL_StatusTypeDef st_co2 = stc31_measure_blocking(&hi2c1, STC31_ADDR_DEFAULT,
+			                                                    rh, temp_main,
+			                                                    STC31_PRESSURE_DEFAULT_MBAR, &ppm);
 		      if (st_co2 == HAL_OK)
 		          snprintf(buf, sizeof(buf), "stc31  CO2 = %ld ppm\r\n", (long)ppm);
 		      else
@@ -547,99 +536,8 @@ static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli){
 
 }
 
-static int32_t stc31_raw_to_ppm(uint16_t raw){
 
-	return ((int32_t)raw - 16384) * 15625 / 512;
 
-}
-
-static uint16_t stc31_rh_to_input(int32_t rh_milli_pct){
-
-	if (rh_milli_pct < 0) rh_milli_pct = 0;
-	if (rh_milli_pct > 100000) rh_milli_pct = 100000;
-	return (uint16_t)(rh_milli_pct * 13107 / 20000);
-
-}
-
-static int16_t stc31_temp_to_input(int32_t t_milli_c){
-
-	return (int16_t)(t_milli_c / 5);
-
-}
-
-static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t addr, uint32_t *product, uint8_t serial[8]){
-
-	uint8_t cmd1[2] = {0x36, 0x7C};
-	uint8_t cmd2[2] = {0xE1, 0x02};
-	uint8_t rx[18];
-
-	HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd1, 2, 100);
-	if (st != HAL_OK) return st;
-	st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd2, 2, 100);
-	if (st != HAL_OK) return st;
-	st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 18, 100);
-	if (st != HAL_OK) return st;
-
-	// every word is data, data, CRC (checks all 6)
-	for (uint8_t i = 0; i < 18; i += 3) {
-		if (sensirion_crc8(&rx[i], 2) != rx[i + 2]) return HAL_ERROR;
-	}
-
-	//product number is words 1-2, skipping the CRC at rx[2]
-	*product = ((uint32_t)rx[0] << 24) | ((uint32_t)rx[1] << 16) | ((uint32_t)rx[3] << 8)  |  (uint32_t)rx[4];
-
-	//serial number: words 3-6, skipping the CRCs at rx[8], rx[11], rx[14], rx[17]
-	serial[0] = rx[6];
-	serial[1] = rx[7];
-	serial[2] = rx[9];
-	serial[3] = rx[10];
-	serial[4] = rx[12];
-	serial[5] = rx[13];
-	serial[6] = rx[15];
-	serial[7] = rx[16];
-
-	return HAL_OK;
-}
-
-static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, uint16_t cmd, uint16_t arg)
-{
-    uint8_t tx[5];
-    tx[0] = (uint8_t)(cmd >> 8);
-    tx[1] = (uint8_t)(cmd & 0xFF);
-    tx[2] = (uint8_t)(arg >> 8);
-    tx[3] = (uint8_t)(arg & 0xFF);
-    tx[4] = sensirion_crc8(&tx[2], 2);          /* CRC over the argument only */
-    return HAL_I2C_Master_Transmit(hi2c, addr << 1, tx, 5, 100);
-}
-
-static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t rh_milli, int32_t temp_milli, int32_t *ppm)
-{
-    HAL_StatusTypeDef st;
-    uint8_t cmd[2] = { STC31_CMD_MEASURE >> 8, STC31_CMD_MEASURE & 0xFF };
-    uint8_t rx[6];
-
-    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_RH, stc31_rh_to_input(rh_milli));
-    if (st != HAL_OK) return st;
-    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_TEMP,
-                         (uint16_t)stc31_temp_to_input(temp_milli));
-    if (st != HAL_OK) return st;
-    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_PRESS, STC31_PRESSURE_MBAR);
-    if (st != HAL_OK) return st;
-
-    st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd, 2, 100);
-    if (st != HAL_OK) return st;
-
-    HAL_Delay(120);                        /* max measure time is 110 ms */
-
-    st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
-    if (st != HAL_OK) return st;
-
-    if (sensirion_crc8(&rx[0], 2) != rx[2]) return HAL_ERROR;   /* gas word only */
-
-    uint16_t raw = ((uint16_t)rx[0] << 8) | rx[1];
-    *ppm = stc31_raw_to_ppm(raw);
-    return HAL_OK;
-}
 
 #if SELFTEST
 static void crc_selftest(void)
