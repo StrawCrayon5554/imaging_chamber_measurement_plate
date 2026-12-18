@@ -26,6 +26,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "tmp117.h"
+#include "sht4x.h"
+#include "stc31.h"
 
 /* USER CODE END Includes */
 
