@@ -45,9 +45,13 @@
 #define SHT_CRC_INIT    0xFF
 
 #define STC31_ADDR 0x29
-#define STC31_GAS_SETTING 0x3615
-#define STC31_GAS_ARGUMENT 0x0013 // CO2 concentration between 0 .. 40 vol% in air
-#define STC31_MEASUREMENT 0x3639
+#define STC31_CMD_SET_MODE 0x3615
+#define STC31_CMD_SET_RH 0x3624
+#define STC31_CMD_SET_TEMP 0x361E
+#define STC31_CMD_SET_PRESS 0x362F
+#define STC31_CMD_MEASURE 0x3639
+#define STC31_MODE 0x0011
+#define STC31_PRESSURE_MBAR 1013
 
 #define SELFTEST    1       /* set to 0 for the board firmware */
 /* USER CODE END PD */
@@ -90,6 +94,9 @@ static uint16_t stc31_rh_to_input(int32_t rh_milli_pct);
 static int16_t stc31_temp_to_input(int32_t t_milli_c);
 static void check_i32(const char *label, int32_t got, int32_t expect);
 static void stc31_selftest(void);
+static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, uint16_t cmd, uint16_t arg);
+static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t rh_milli, int32_t temp_milli, int32_t *ppm);
+
 
 static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *rh_milli);
 static int32_t sht45_raw_to_mrh(uint16_t raw);
@@ -174,6 +181,11 @@ int main(void)
   }
   uart_puts(buf);
 
+  // set the gas mode of the stc31
+  st_stc31 = stc31_write_arg(&hi2c1, STC31_ADDR, STC31_CMD_SET_MODE, STC31_MODE);
+  snprintf(buf, sizeof(buf), (st_stc31 == HAL_OK) ? "STC31 mode set OK\r\n" : "STC31 mode set FAIL, err=0x%lX\r\n", (unsigned long)HAL_I2C_GetError(&hi2c1));
+  uart_puts(buf);
+
   // tmp117 check
   uint8_t data[2];
 
@@ -249,6 +261,20 @@ int main(void)
 		  int32_t rh = 0;
 		  HAL_StatusTypeDef st_rh = sht45_read_rh(&hi2c1, SHT45_ADDR, &rh);
 		  print_rh("sht45", st_rh, rh);
+
+		  // read and print the CO2 measurement from STC31
+		  int32_t ppm = 0;
+		  if (st_main == HAL_OK && st_rh == HAL_OK) {
+		      HAL_StatusTypeDef st_co2 = stc31_measure_ppm(&hi2c1, STC31_ADDR, rh, temp_main, &ppm);
+		      if (st_co2 == HAL_OK)
+		          snprintf(buf, sizeof(buf), "stc31  CO2 = %ld ppm\r\n", (long)ppm);
+		      else
+		          snprintf(buf, sizeof(buf), "stc31  read fail, status=%d, err=0x%lX\r\n",
+		                   (int)st_co2, (unsigned long)HAL_I2C_GetError(&hi2c1));
+		  } else {
+		      snprintf(buf, sizeof(buf), "stc31  skipped, no valid T/RH\r\n");
+		  }
+		  uart_puts(buf);
 
 		  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
 
@@ -648,6 +674,46 @@ static HAL_StatusTypeDef stc31_read_product_id(I2C_HandleTypeDef *hi2c, uint8_t 
 	serial[7] = rx[16];
 
 	return HAL_OK;
+}
+
+static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, uint16_t cmd, uint16_t arg)
+{
+    uint8_t tx[5];
+    tx[0] = (uint8_t)(cmd >> 8);
+    tx[1] = (uint8_t)(cmd & 0xFF);
+    tx[2] = (uint8_t)(arg >> 8);
+    tx[3] = (uint8_t)(arg & 0xFF);
+    tx[4] = sht_crc8(&tx[2], 2);          /* CRC over the argument only */
+    return HAL_I2C_Master_Transmit(hi2c, addr << 1, tx, 5, 100);
+}
+
+static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t rh_milli, int32_t temp_milli, int32_t *ppm)
+{
+    HAL_StatusTypeDef st;
+    uint8_t cmd[2] = { STC31_CMD_MEASURE >> 8, STC31_CMD_MEASURE & 0xFF };
+    uint8_t rx[6];
+
+    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_RH, stc31_rh_to_input(rh_milli));
+    if (st != HAL_OK) return st;
+    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_TEMP,
+                         (uint16_t)stc31_temp_to_input(temp_milli));
+    if (st != HAL_OK) return st;
+    st = stc31_write_arg(hi2c, addr, STC31_CMD_SET_PRESS, STC31_PRESSURE_MBAR);
+    if (st != HAL_OK) return st;
+
+    st = HAL_I2C_Master_Transmit(hi2c, addr << 1, cmd, 2, 100);
+    if (st != HAL_OK) return st;
+
+    HAL_Delay(120);                        /* max measure time is 110 ms */
+
+    st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
+    if (st != HAL_OK) return st;
+
+    if (sht_crc8(&rx[0], 2) != rx[2]) return HAL_ERROR;   /* gas word only */
+
+    uint16_t raw = ((uint16_t)rx[0] << 8) | rx[1];
+    *ppm = stc31_raw_to_ppm(raw);
+    return HAL_OK;
 }
 
 #if SELFTEST
