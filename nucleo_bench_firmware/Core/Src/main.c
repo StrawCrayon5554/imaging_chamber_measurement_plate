@@ -25,6 +25,7 @@
 #include <string.h>
 #include "sensirion_crc.h"
 #include "tmp117.h"
+#include "sht4x.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -35,9 +36,6 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define SHT45_ADDR 0x44
-#define SHT45_CMD_READ_SERIAL 0x89
-#define SHT45_CMD_MEASURE_HIGH 0xFD
 #define SHT_CRC_POLY    0x31
 #define SHT_CRC_INIT    0xFF
 
@@ -92,9 +90,6 @@ static void stc31_selftest(void);
 static HAL_StatusTypeDef stc31_write_arg(I2C_HandleTypeDef *hi2c, uint8_t addr, uint16_t cmd, uint16_t arg);
 static HAL_StatusTypeDef stc31_measure_ppm(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t rh_milli, int32_t temp_milli, int32_t *ppm);
 
-
-static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *rh_milli);
-static int32_t sht45_raw_to_mrh(uint16_t raw);
 static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli);
 static void sht45_selftest(void);
 
@@ -201,16 +196,16 @@ int main(void)
   }
 
 
-  uint8_t cmd = SHT45_CMD_READ_SERIAL;
+  uint8_t cmd = SHT4X_CMD_READ_SERIAL;
   uint8_t rx[6];
 
-  HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(&hi2c1, SHT45_ADDR << 1, &cmd, 1, 100);
+  HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(&hi2c1, SHT4X_ADDR_AD1B << 1, &cmd, 1, 100);
   if (st != HAL_OK){
 	  snprintf(buf, sizeof(buf), "SHT45 cmd fail, status=%d, err=0x%lX\r\n", (int)st, (unsigned long)HAL_I2C_GetError(&hi2c1));
   } else {
 	HAL_Delay(10);
 
-	st = HAL_I2C_Master_Receive(&hi2c1, SHT45_ADDR << 1, rx, 6, 100);
+	st = HAL_I2C_Master_Receive(&hi2c1, SHT4X_ADDR_AD1B << 1, rx, 6, 100);
 	if (st == HAL_OK){
 		  snprintf(buf, sizeof(buf), "SHT45 raw: %02X %02X %02X %02X %02X %02X\r\n",
 				 (unsigned int)rx[0], (unsigned int)rx[1], (unsigned int)rx[2],
@@ -254,7 +249,7 @@ int main(void)
 
 		  // read and print the relative humidity from the SHT45
 		  int32_t rh = 0;
-		  HAL_StatusTypeDef st_rh = sht45_read_rh(&hi2c1, SHT45_ADDR, &rh);
+		  HAL_StatusTypeDef st_rh = sht4x_read_rh(&hi2c1, SHT4X_ADDR_AD1B, &rh);
 		  print_rh("sht45", st_rh, rh);
 
 		  // read and print the CO2 measurement from STC31
@@ -537,39 +532,6 @@ static void print_temp(const char *label, HAL_StatusTypeDef st, int32_t mdeg){
 
 }
 
-static HAL_StatusTypeDef sht45_read_rh(I2C_HandleTypeDef *hi2c, uint8_t addr, int32_t *rh_milli){
-
-	uint8_t cmd = SHT45_CMD_MEASURE_HIGH;
-	uint8_t rx[6];
-
-	HAL_StatusTypeDef st = HAL_I2C_Master_Transmit(hi2c, addr << 1, &cmd, 1, 100);
-	if (st != HAL_OK) return st;
-
-	HAL_Delay(10);
-
-	st = HAL_I2C_Master_Receive(hi2c, addr << 1, rx, 6, 100);
-	if (st != HAL_OK) return st;
-
-	if (sensirion_crc8(&rx[3], 2) != rx[5]) return HAL_ERROR;   /* humidity word */
-
-	uint16_t rh_raw = ((uint16_t)rx[3] << 8) | rx[4];
-
-	*rh_milli = sht45_raw_to_mrh(rh_raw);
-
-	return HAL_OK;
-
-}
-
-static int32_t sht45_raw_to_mrh(uint16_t raw){
-
-	int32_t mrh = (int32_t)raw * 25000 / 13107 - 6000;
-
-	if (mrh < 0) mrh = 0;
-	if (mrh > 100000) mrh = 100000;
-
-	return mrh;
-
-}
 
 static void print_rh(const char *label, HAL_StatusTypeDef st, int32_t rh_milli){
 
@@ -725,11 +687,11 @@ static void stc31_selftest(void)
 }
 
 static void sht45_selftest(void){
-	check_i32("rh_raw(0)",     sht45_raw_to_mrh(0),      0);
-	check_i32("rh_raw(3145)",  sht45_raw_to_mrh(3145),   0);       /* just below 0 %: clamp */
-	check_i32("rh_raw(20000)", sht45_raw_to_mrh(20000),  32147);
-	check_i32("rh_raw(32768)", sht45_raw_to_mrh(32768),  56500);
-	check_i32("rh_raw(65535)", sht45_raw_to_mrh(65535),  100000);  /* clamp from 119000 */
+	check_i32("rh_raw(0)",     sht4x_raw_to_mrh(0),      0);
+	check_i32("rh_raw(3145)",  sht4x_raw_to_mrh(3145),   0);       /* just below 0 %: clamp */
+	check_i32("rh_raw(20000)", sht4x_raw_to_mrh(20000),  32147);
+	check_i32("rh_raw(32768)", sht4x_raw_to_mrh(32768),  56500);
+	check_i32("rh_raw(65535)", sht4x_raw_to_mrh(65535),  100000);  /* clamp from 119000 */
 }
 
 #endif
