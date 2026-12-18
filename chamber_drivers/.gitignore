@@ -1,0 +1,15 @@
+# Build output
+Debug/
+Release/
+build/
+*.o
+*.elf
+*.map
+*.list
+host_tests
+host_tests.exe
+
+# IDE
+.metadata/
+.settings/
+*.launch
